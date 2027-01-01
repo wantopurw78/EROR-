@@ -24,10 +24,12 @@ import androidx.core.app.NotificationCompat
 class OverlayService : Service() {
 
     companion object {
+            companion object {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
+        const val ACTION_START_PROJECTION = "com.eror.bot.START_PROJECTION"
         const val ACTION_STOP = "com.eror.bot.STOP_OVERLAY"
-    }
+            }
 
     private lateinit var windowManager: WindowManager
     private lateinit var overlayView: LinearLayout
