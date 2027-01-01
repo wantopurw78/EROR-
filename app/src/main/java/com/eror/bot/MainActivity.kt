@@ -22,14 +22,14 @@ class MainActivity : AppCompatActivity() {
     private var projectionData: Intent? = null
 
     private val mediaProjectionLauncher =
-                registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val data = result.data
             if (result.resultCode == Activity.RESULT_OK && data != null) {
                 projectionResultCode = result.resultCode
                 projectionData = data
+                // Langsung kirim ke Overlay + langsung melayang, ga usah pencet START lagi
                 dispatchProjectionToOverlay(result.resultCode, data)
-                tvStatus.text = "Izin Rekam Layar OK -> dikirim ke OverlayService."
-                
+                tvStatus.text = "Izin Rekam Layar OK -> Overlay langsung melayang."
             } else {
                 projectionResultCode = Activity.RESULT_CANCELED
                 projectionData = null
@@ -155,12 +155,17 @@ class MainActivity : AppCompatActivity() {
             requestOverlayPermission()
             return
         }
+        // FIX UTAMA: Kalau belum ada izin rekam, JANGAN melayang dulu!
+        // Minta izin dulu, nanti otomatis melayang pas pilih Seluruh Layar
+        if (projectionResultCode != Activity.RESULT_OK || projectionData == null) {
+            Toast.makeText(this, "Pilih Seluruh Layar -> Mulai sekarang, nanti otomatis melayang", Toast.LENGTH_LONG).show()
+            requestMediaProjection()
+            return
+        }
         val intent = Intent(this, OverlayService::class.java).apply {
-            if (projectionResultCode == Activity.RESULT_OK && projectionData != null) {
-                action = OverlayService.ACTION_START_PROJECTION
-                putExtra(OverlayService.EXTRA_RESULT_CODE, projectionResultCode)
-                putExtra(OverlayService.EXTRA_RESULT_DATA, projectionData)
-            }
+            action = OverlayService.ACTION_START_PROJECTION
+            putExtra(OverlayService.EXTRA_RESULT_CODE, projectionResultCode)
+            putExtra(OverlayService.EXTRA_RESULT_DATA, projectionData)
         }
         startServiceCompat(intent)
         tvStatus.text = "OverlayService berjalan."
@@ -168,6 +173,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopOverlayService() {
         stopService(Intent(this, OverlayService::class.java))
+        // Reset biar besok START lagi minta izin baru yang fresh
+        projectionResultCode = Activity.RESULT_CANCELED
+        projectionData = null
         tvStatus.text = "OverlayService dihentikan."
     }
 
