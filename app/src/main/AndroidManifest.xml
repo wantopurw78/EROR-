@@ -4,8 +4,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
-    <!-- Biar bisa liat + buka HAGO -->
     <queries>
         <package android:name="com.yy.hiyo" />
         <intent>
@@ -13,7 +11,6 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
-
     <application
         android:allowBackup="true"
         android:label="EROR"
