@@ -22,12 +22,14 @@ class MainActivity : AppCompatActivity() {
     private var projectionData: Intent? = null
 
     private val mediaProjectionLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val data = result.data
+            if (result.resultCode == Activity.RESULT_OK && data != null) {
                 projectionResultCode = result.resultCode
-                projectionData = result.data
-                dispatchProjectionToOverlay(result.resultCode, result.data)
+                projectionData = data
+                dispatchProjectionToOverlay(result.resultCode, data)
                 tvStatus.text = "Izin Rekam Layar OK -> dikirim ke OverlayService."
+                
             } else {
                 projectionResultCode = Activity.RESULT_CANCELED
                 projectionData = null
