@@ -1,221 +1,278 @@
 package com.eror.bot
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.PixelFormat
-import android.os.Build
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Handler
-import android.os.IBinder
-import android.os.Looper
-import android.view.Gravity
-import android.view.LayoutInflater
-import android.view.MotionEvent
-import android.view.View
-import android.view.WindowManager
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.core.app.NotificationCompat
+import android.os.HandlerThread
+import kotlin.math.abs
 
-class OverlayService : Service() {
-
-    companion object {
-        const val EXTRA_RESULT_CODE = "result_code"
-        const val EXTRA_RESULT_DATA = "result_data"
-        const val ACTION_STOP = "com.eror.bot.STOP_OVERLAY"
-    }
-
-    private lateinit var windowManager: WindowManager
-    private lateinit var overlayView: View
-    private var captureBridge: ScreenCaptureBridge? = null
-
-    private lateinit var tvStatus: TextView
-    private lateinit var tvCapture: TextView
-    private lateinit var tvPuzzle: TextView
-    private lateinit var btnToggle: Button
-    private lateinit var btnStop: Button
-
-    private val handler = Handler(Looper.getMainLooper())
-    private var isAutoOn = false
-    private var selectedColor = 1 // 1=UNGU default
-    private var isRunning = false
-
-    private val colorNames = mapOf(
-        1 to "UNGU",
-        2 to "PINK",
-        3 to "MERAH",
-        4 to "HIJAU",
-        5 to "BIRU",
-        6 to "KUNING"
+class ScreenCaptureBridge(
+    private val context: Context,
+    private val rows: Int = 6,
+    private val cols: Int = 6,
+    private val boardLeftRatio: Float = 0.08f,
+    private val boardRightRatio: Float = 0.92f,
+    private val boardTopRatio: Float = 0.33f,
+    private val boardBottomRatio: Float = 0.74f
+) {
+    data class DetectedTile(
+        val row: Int,
+        val col: Int,
+        val centerX: Float,
+        val centerY: Float
     )
 
-    private val scanRunnable = object : Runnable {
-        override fun run() {
-            if (isRunning) {
-                updateStatus()
-                if (isAutoOn) {
-                    doAutoScan()
+    private val projectionManager: MediaProjectionManager =
+        context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+
+    private val workerThread = HandlerThread("ErorScreenCaptureThread").apply { start() }
+    private val workerHandler = Handler(workerThread.looper)
+
+    private var width: Int = 0
+    private var height: Int = 0
+    private var densityDpi: Int = 0
+
+    @Volatile
+    private var latestFrame: IntArray? = null
+
+    @Volatile
+    private var lastFrameTimestampMs: Long = 0L
+
+    @Volatile
+    private var isDestroyed: Boolean = false
+
+    private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() {
+            releaseDisplay()
+        }
+    }
+
+    fun start(resultCode: Int, data: Intent) {
+        if (isDestroyed) return
+
+        val dm = context.resources.displayMetrics
+        width = dm.widthPixels
+        height = dm.heightPixels
+        densityDpi = dm.densityDpi
+
+        if (width <= 0 || height <= 0) return
+
+        stopProjectionOnly()
+
+        val projection = projectionManager.getMediaProjection(resultCode, data) ?: return
+        projection.registerCallback(projectionCallback, workerHandler)
+        mediaProjection = projection
+
+        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        reader.setOnImageAvailableListener({ r ->
+            val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+            try {
+                val plane = image.planes.firstOrNull() ?: return@setOnImageAvailableListener
+                val buffer = plane.buffer
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+
+                val out = IntArray(width * height)
+                val rowBytes = ByteArray(rowStride)
+
+                for (y in 0 until height) {
+                    val rowOffset = y * rowStride
+                    if (rowOffset >= buffer.limit()) break
+                    buffer.position(rowOffset)
+                    val bytesToRead = minOf(rowStride, buffer.remaining())
+                    if (bytesToRead <= 0) break
+                    buffer.get(rowBytes, 0, bytesToRead)
+
+                    var x = 0
+                    var srcOffset = 0
+                    while (x < width && srcOffset + 2 < bytesToRead) {
+                        val red = rowBytes[srcOffset].toInt() and 0xFF
+                        val green = rowBytes[srcOffset + 1].toInt() and 0xFF
+                        val blue = rowBytes[srcOffset + 2].toInt() and 0xFF
+                        out[y * width + x] = Color.rgb(red, green, blue)
+                        srcOffset += pixelStride
+                        x++
+                    }
                 }
-                handler.postDelayed(this, 500)
+
+                latestFrame = out
+                lastFrameTimestampMs = System.currentTimeMillis()
+            } finally {
+                image.close()
             }
-        }
+        }, workerHandler)
+
+        imageReader = reader
+        virtualDisplay = projection.createVirtualDisplay(
+            "EROR_DombaCapture",
+            width,
+            height,
+            densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            reader.surface,
+            null,
+            workerHandler
+        )
     }
 
-    override fun onCreate() {
-        super.onCreate()
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        createNotificationChannel()
-        startForeground(1, buildNotification())
+    fun isReady(): Boolean {
+        val frame = latestFrame ?: return false
+        val ageMs = System.currentTimeMillis() - lastFrameTimestampMs
+        return !isDestroyed &&
+            mediaProjection != null &&
+            imageReader != null &&
+            virtualDisplay != null &&
+            frame.isNotEmpty() &&
+            ageMs in 0..5000 &&
+            width > 0 &&
+            height > 0
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
+    fun scanBoard(colorCode: Int): List<DetectedTile> {
+        if (colorCode !in 1..6) return emptyList()
+        val frame = latestFrame ?: return emptyList()
+        if (width <= 0 || height <= 0 || rows <= 0 || cols <= 0) return emptyList()
 
-        if (!isRunning) {
-            isRunning = true
-            setupOverlay()
-            val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
-            val resultData: Intent? = if (Build.VERSION.SDK_INT >= 33) {
-                intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent?.getParcelableExtra(EXTRA_RESULT_DATA)
-            }
-            if (resultCode != 0 && resultData != null) {
-                captureBridge = ScreenCaptureBridge(this)
-                captureBridge?.start(resultCode, resultData)
-            }
-            handler.post(scanRunnable)
-        }
-        return START_STICKY
-    }
+        val left = (width * boardLeftRatio).toInt().coerceIn(0, width - 1)
+        val right = (width * boardRightRatio).toInt().coerceIn(left + 1, width)
+        val top = (height * boardTopRatio).toInt().coerceIn(0, height - 1)
+        val bottom = (height * boardBottomRatio).toInt().coerceIn(top + 1, height)
 
-    private fun setupOverlay() {
-        val inflater = LayoutInflater.from(this)
-        overlayView = inflater.inflate(R.layout.overlay_panel, null)
+        val cellWidth = (right - left).toFloat() / cols
+        val cellHeight = (bottom - top).toFloat() / rows
+        val sampleRadius = maxOf(4, (minOf(cellWidth, cellHeight) * 0.16f).toInt())
+        val matches = mutableListOf<DetectedTile>()
 
-        tvStatus = overlayView.findViewById(R.id.tvStatus)
-        tvCapture = overlayView.findViewById(R.id.tvCapture)
-        tvPuzzle = overlayView.findViewById(R.id.tvPuzzle)
-        btnToggle = overlayView.findViewById(R.id.btnToggle)
-        btnStop = overlayView.findViewById(R.id.btnStop)
-
-        val colorContainer = overlayView.findViewById<LinearLayout>(R.id.colorContainer)
-        colorContainer.removeAllViews()
-        for (i in 1..6) {
-            val b = Button(this).apply {
-                text = colorNames[i]
-                textSize = 10f
-                setOnClickListener {
-                    selectedColor = i
-                    tvStatus.text = "Warna: ${colorNames[i]}"
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val cx = (left + (c + 0.5f) * cellWidth).toInt().coerceIn(0, width - 1)
+                val cy = (top + (r + 0.5f) * cellHeight).toInt().coerceIn(0, height - 1)
+                val avgColor = sampleAverageColor(frame, cx, cy, sampleRadius)
+                if (classifyColor(avgColor) == colorCode) {
+                    matches.add(DetectedTile(r, c, cx.toFloat(), cy.toFloat()))
                 }
             }
-            colorContainer.addView(b)
         }
+        return matches
+    }
 
-        btnToggle.setOnClickListener {
-            isAutoOn = !isAutoOn
-            btnToggle.text = if (isAutoOn) "ON" else "OFF"
-            tvStatus.text = if (isAutoOn) "AUTO JALAN: ${colorNames[selectedColor]}" else "AUTO MATI"
-        }
+    fun hasBombHint(): Boolean {
+        val frame = latestFrame ?: return false
+        if (width <= 0 || height <= 0 || rows <= 0 || cols <= 0) return false
 
-        btnStop.setOnClickListener {
-            stopSelf()
-        }
+        val left = (width * boardLeftRatio).toInt().coerceIn(0, width - 1)
+        val right = (width * boardRightRatio).toInt().coerceIn(left + 1, width)
+        val top = (height * boardTopRatio).toInt().coerceIn(0, height - 1)
+        val bottom = (height * boardBottomRatio).toInt().coerceIn(top + 1, height)
 
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 20
-            y = 200
-        }
+        val cellWidth = (right - left).toFloat() / cols
+        val cellHeight = (bottom - top).toFloat() / rows
+        val radius = maxOf(5, (minOf(cellWidth, cellHeight) * 0.22f).toInt())
 
-        var startX = 0
-        var startY = 0
-        var touchX = 0f
-        var touchY = 0f
-        overlayView.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    startX = params.x
-                    startY = params.y
-                    touchX = event.rawX
-                    touchY = event.rawY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    params.x = startX + (event.rawX - touchX).toInt()
-                    params.y = startY + (event.rawY - touchY).toInt()
-                    windowManager.updateViewLayout(overlayView, params)
-                    true
-                }
-                else -> false
+        var candidates = 0
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val cx = (left + (c + 0.5f) * cellWidth).toInt().coerceIn(0, width - 1)
+                val cy = (top + (r + 0.5f) * cellHeight).toInt().coerceIn(0, height - 1)
+                val hsv = FloatArray(3)
+                Color.colorToHSV(sampleAverageColor(frame, cx, cy, radius), hsv)
+
+                val brightCore = hsv[2] > 0.85f && hsv[1] < 0.25f
+                val darkMetallic = hsv[2] in 0.18f..0.38f && hsv[1] < 0.22f
+                val redFuse = (hsv[0] < 15f || hsv[0] >= 345f) && hsv[1] > 0.65f && hsv[2] > 0.65f
+                if (brightCore || darkMetallic || redFuse) candidates++
             }
         }
+        if (candidates >= 2) return true
 
-        windowManager.addView(overlayView, params)
+        val hudX = (width * 0.85f).toInt().coerceIn(0, width - 1)
+        val hudY = (height * 0.85f).toInt().coerceIn(0, height - 1)
+        val hudColor = sampleAverageColor(frame, hudX, hudY, radius = 14)
+        val hsv = FloatArray(3)
+        Color.colorToHSV(hudColor, hsv)
+        val rbDiff = abs(Color.red(hudColor) - Color.blue(hudColor))
+        return hsv[2] > 0.55f && (hsv[1] > 0.45f || rbDiff > 45)
     }
 
-    private fun updateStatus() {
-        val ready = captureBridge?.isReady() == true
-        tvCapture.text = "Capture: ${if (ready) "OK" else "NO"}"
-        val hasBomb = captureBridge?.hasBombHint() == true
-        tvPuzzle.text = "Puzzle: ${if (hasBomb) "YA - BOMB?" else "TIDAK"}"
+    private fun sampleAverageColor(frame: IntArray, cx: Int, cy: Int, radius: Int): Int {
+        var sumR = 0L
+        var sumG = 0L
+        var sumB = 0L
+        var count = 0L
+        val step = if (radius >= 10) 2 else 1
+
+        val startY = (cy - radius).coerceIn(0, height - 1)
+        val endY = (cy + radius).coerceIn(0, height - 1)
+        val startX = (cx - radius).coerceIn(0, width - 1)
+        val endX = (cx + radius).coerceIn(0, width - 1)
+
+        for (y in startY..endY step step) {
+            val rowOffset = y * width
+            for (x in startX..endX step step) {
+                val px = frame[rowOffset + x]
+                sumR += (px ushr 16) and 0xFF
+                sumG += (px ushr 8) and 0xFF
+                sumB += px and 0xFF
+                count++
+            }
+        }
+        if (count == 0L) return Color.BLACK
+        return Color.rgb(
+            (sumR / count).toInt().coerceIn(0, 255),
+            (sumG / count).toInt().coerceIn(0, 255),
+            (sumB / count).toInt().coerceIn(0, 255)
+        )
     }
 
-    private fun doAutoScan() {
-        val bridge = captureBridge ?: return
-        if (!bridge.isReady()) return
-        if (bridge.hasBombHint()) return
-
-        val tiles = bridge.scanBoard(selectedColor)
-        if (tiles.size >= 2) {
-            val first = tiles[0]
-            val second = tiles[1]
-            ErorAccessibilityService.tapPoint(this, first.centerX, first.centerY)
-            Handler(Looper.getMainLooper()).postDelayed({
-                ErorAccessibilityService.tapPoint(this, second.centerX, second.centerY)
-            }, 250)
+    private fun classifyColor(color: Int): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(color, hsv)
+        val hue = hsv[0]
+        val sat = hsv[1]
+        val valLum = hsv[2]
+        if (sat < 0.24f || valLum < 0.20f) return 0
+        return when {
+            hue in 260f..315f -> 1 // UNGU
+            hue in 315f..345f -> 2 // PINK
+            hue < 18f || hue >= 345f -> 3 // MERAH
+            hue in 75f..165f -> 4 // HIJAU
+            hue in 185f..260f -> 5 // BIRU
+            hue in 35f..75f -> 6 // KUNING
+            else -> 0
         }
     }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val ch = NotificationChannel("eror", "EROR", NotificationManager.IMPORTANCE_LOW)
-            (getSystemService(NotificationManager::class.java)).createNotificationChannel(ch)
-        }
+    private fun releaseDisplay() {
+        virtualDisplay?.release()
+        virtualDisplay = null
+        imageReader?.setOnImageAvailableListener(null, null)
+        imageReader?.close()
+        imageReader = null
+        latestFrame = null
+        lastFrameTimestampMs = 0L
     }
 
-    private fun buildNotification(): Notification {
-        return NotificationCompat.Builder(this, "eror")
-            .setContentTitle("EROR Jalan")
-            .setContentText("Overlay aktif")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .build()
+    private fun stopProjectionOnly() {
+        releaseDisplay()
+        mediaProjection?.unregisterCallback(projectionCallback)
+        mediaProjection?.stop()
+        mediaProjection = null
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        isRunning = false
-        handler.removeCallbacks(scanRunnable)
-        try { windowManager.removeView(overlayView) } catch (e: Exception) {}
-        captureBridge?.destroy()
-        captureBridge = null
+    fun destroy() {
+        isDestroyed = true
+        stopProjectionOnly()
+        workerThread.quitSafely()
     }
-
-    override fun onBind(intent: Intent?): IBinder? = null
 }
