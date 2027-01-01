@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Build
@@ -24,10 +25,10 @@ import androidx.core.app.NotificationCompat
 class OverlayService : Service() {
 
     companion object {
-    const val EXTRA_RESULT_CODE = "result_code"
-    const val EXTRA_RESULT_DATA = "result_data"
-    const val ACTION_START_PROJECTION = "com.eror.bot.START_PROJECTION"
-    const val ACTION_STOP = "com.eror.bot.STOP_OVERLAY"
+        const val EXTRA_RESULT_CODE = "result_code"
+        const val EXTRA_RESULT_DATA = "result_data"
+        const val ACTION_START_PROJECTION = "com.eror.bot.START_PROJECTION"
+        const val ACTION_STOP = "com.eror.bot.STOP_OVERLAY"
     }
 
     private lateinit var windowManager: WindowManager
@@ -61,25 +62,38 @@ class OverlayService : Service() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         createNotificationChannel()
-        startForeground(1, buildNotification())
+        // FIX: Android 14+ wajib pake tipe mediaProjection, kalau ga dibunuh!
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(1, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(1, buildNotification())
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
+
+        // FIX UTAMA: Kalau overlay belum ada, bikin dulu
         if (!isRunning) {
             isRunning = true
             setupOverlay()
-            val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
-            val resultData: Intent? = if (Build.VERSION.SDK_INT >= 33) {
-                intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
-            } else {
-                @Suppress("DEPRECATION") intent?.getParcelableExtra(EXTRA_RESULT_DATA)
-            }
-            if (resultCode != 0 && resultData != null) {
-                captureBridge = ScreenCaptureBridge(this)
-                captureBridge?.start(resultCode, resultData)
-            }
             handler.post(scanRunnable)
+        }
+
+        // FIX UTAMA: Data rekaman baru SELALU diproses, walau service udah jalan!
+        // Jadi ga ada lagi cerita data dibuang karena isRunning == true
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
+        val resultData: Intent? = if (Build.VERSION.SDK_INT >= 33) {
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION") intent?.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+        if (resultCode != 0 && resultData != null) {
+            // Matikan bridge lama biar ga dobel, terus mulai yang baru
+            captureBridge?.destroy()
+            captureBridge = ScreenCaptureBridge(this)
+            captureBridge?.start(resultCode, resultData)
+            tvStatus.text = "EROR SIAP - Rekam OK"
         }
         return START_STICKY
     }
