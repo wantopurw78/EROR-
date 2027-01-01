@@ -7,6 +7,8 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
@@ -27,9 +29,13 @@ class MainActivity : AppCompatActivity() {
             if (result.resultCode == Activity.RESULT_OK && data != null) {
                 projectionResultCode = result.resultCode
                 projectionData = data
-                // Langsung kirim ke Overlay + langsung melayang, ga usah pencet START lagi
+                tvStatus.text = "Izin OK -> Overlay melayang -> Masuk HAGO..."
+                // 1. Melayang dulu
                 dispatchProjectionToOverlay(result.resultCode, data)
-                tvStatus.text = "Izin Rekam Layar OK -> Overlay langsung melayang."
+                // 2. Tunggu 800ms biar overlay sempet muncul, baru langsung masuk HAGO
+                Handler(Looper.getMainLooper()).postDelayed({
+                    openHago()
+                }, 800)
             } else {
                 projectionResultCode = Activity.RESULT_CANCELED
                 projectionData = null
@@ -90,10 +96,24 @@ class MainActivity : AppCompatActivity() {
         val overlayOk = Settings.canDrawOverlays(this)
         val accOk = isAccessibilityServiceEnabled()
         val projOk = projectionResultCode == Activity.RESULT_OK && projectionData != null
+        // Jangan timpa status kalau lagi proses masuk HAGO
+        if (tvStatus.text.toString().contains("Masuk HAGO")) return
         tvStatus.text =
             "Overlay: ${if (overlayOk) "OK" else "BELUM"} | " +
                 "Accessibility: ${if (accOk) "OK" else "BELUM"} | " +
                 "Rekam Layar: ${if (projOk) "OK" else "BELUM"}"
+    }
+
+    private fun openHago() {
+        // Coba buka HAGO, kalau ga ada, buka Play Store HAGO
+        val pkg = "com.yy.hiyo"
+        val launch = packageManager.getLaunchIntentForPackage(pkg)
+        if (launch != null) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launch)
+        } else {
+            Toast.makeText(this, "HAGO ga ketemu, buka HAGO manual ya", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun requestOverlayPermission() {
@@ -155,25 +175,19 @@ class MainActivity : AppCompatActivity() {
             requestOverlayPermission()
             return
         }
-        // FIX UTAMA: Kalau belum ada izin rekam, JANGAN melayang dulu!
-        // Minta izin dulu, nanti otomatis melayang pas pilih Seluruh Layar
+        // START sama aja kayak IZIN sekarang: minta rekam, terus melayang, terus masuk HAGO
         if (projectionResultCode != Activity.RESULT_OK || projectionData == null) {
-            Toast.makeText(this, "Pilih Seluruh Layar -> Mulai sekarang, nanti otomatis melayang", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Pilih Seluruh Layar -> Mulai sekarang, nanti melayang + masuk HAGO", Toast.LENGTH_LONG).show()
             requestMediaProjection()
             return
         }
-        val intent = Intent(this, OverlayService::class.java).apply {
-            action = OverlayService.ACTION_START_PROJECTION
-            putExtra(OverlayService.EXTRA_RESULT_CODE, projectionResultCode)
-            putExtra(OverlayService.EXTRA_RESULT_DATA, projectionData)
-        }
-        startServiceCompat(intent)
+        dispatchProjectionToOverlay(projectionResultCode, projectionData!!)
+        Handler(Looper.getMainLooper()).postDelayed({ openHago() }, 800)
         tvStatus.text = "OverlayService berjalan."
     }
 
     private fun stopOverlayService() {
         stopService(Intent(this, OverlayService::class.java))
-        // Reset biar besok START lagi minta izin baru yang fresh
         projectionResultCode = Activity.RESULT_CANCELED
         projectionData = null
         tvStatus.text = "OverlayService dihentikan."
