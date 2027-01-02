@@ -44,10 +44,10 @@ class OverlayService : Service() {
     private var captureOk = false
     private var puzzleFound = false
     private var lastSwipe = 0L
+    private var debugMsg = "Belum ada izin"
     private val scanRunnable = object : Runnable { override fun run() { checkPuzzle(); handler.postDelayed(this, 800) } }
     override fun onBind(intent: Intent?): IBinder? = null
-    // BENERIN: onCreate GA USAH MUNCULIN PANEL DULU! Nunggu izin dulu!
-    override fun onCreate() { super.onCreate(); wm = getSystemService(WINDOW_SERVICE) as WindowManager; startFg() }
+    override fun onCreate() { super.onCreate(); wm = getSystemService(WINDOW_SERVICE) as WindowManager; startFg(); showPanel(); handler.post(scanRunnable) }
     private fun startFg() {
         val ch = "eror"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(NotificationChannel(ch, "EROR", NotificationManager.IMPORTANCE_LOW))
@@ -56,7 +56,7 @@ class OverlayService : Service() {
     private fun showPanel() {
         if (view != null) return
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#DD000000")); setPadding(16, 12, 16, 12) }
-        tvInfo = TextView(this).apply { text = "EROR SIAP"; setTextColor(Color.WHITE); textSize = 13f }
+        tvInfo = TextView(this).apply { text = "EROR SIAP"; setTextColor(Color.WHITE); textSize = 12f }
         fun cBtn(n: String) = Button(this@OverlayService).apply { text = n; textSize = 10f; setOnClickListener { selectedColor = n; colorIdx = colors.indexOf(n).coerceAtLeast(0); updateText() } }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(cBtn("UNGU")); addView(cBtn("PINK")); addView(cBtn("MERAH")); addView(cBtn("HIJAU")) }
         val btnBom = Button(this@OverlayService).apply { text = "BOM"; textSize = 10f; setOnClickListener { selectedColor = "BOM"; updateText() } }
@@ -67,7 +67,7 @@ class OverlayService : Service() {
         val p = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = 20; y = 120 }
         view = root; wm.addView(root, p); updateText()
     }
-    private fun updateText() { tvInfo?.text = "Warna: $selectedColor\nCapture: ${if (captureOk) "OK" else "NO"}\nPuzzle: ${if (puzzleFound) "YA" else "TIDAK"} • ${if (isOn) "BOT JALAN" else "BOT OFF"}" }
+    private fun updateText() { tvInfo?.text = "Warna: $selectedColor\nCapture: ${if (captureOk) "OK" else "NO"}\nPuzzle: ${if (puzzleFound) "YA" else "TIDAK"} • ${if (isOn) "BOT JALAN" else "BOT OFF"}\nDebug: $debugMsg" }
     private fun colorOf(c: Int): String {
         val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
         if (r > 150 && g < 120 && b > 150) return "UNGU"
@@ -79,12 +79,14 @@ class OverlayService : Service() {
         return "?"
     }
     private fun checkPuzzle() {
-        val r = imageReader ?: run { updateText(); return }
+        val r = imageReader
+        if (r == null) { updateText(); return }
         try {
-            val img = r.acquireLatestImage() ?: run { updateText(); return }
+            val img = r.acquireLatestImage()
+            if (img == null) { debugMsg = "ImageReader ada, tapi gambar NULL"; updateText(); return }
             val buf = img.planes[0].buffer
             val bmp = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888); bmp.copyPixelsFromBuffer(buf); img.close()
-            captureOk = true
+            captureOk = true; debugMsg = "Dapat gambar ${bmp.width}x${bmp.height}"
             val W = bmp.width; val H = bmp.height
             val cols = 6; val rows = 7
             val left = (W * 0.08).toInt(); val right = (W * 0.92).toInt(); val top = (H * 0.42).toInt(); val bottom = (H * 0.88).toInt()
@@ -118,14 +120,15 @@ class OverlayService : Service() {
                 colorIdx = (colorIdx + 1) % colors.size; selectedColor = colors[colorIdx]
             }
             updateText()
-        } catch (e: Exception) { updateText() }
+        } catch (e: Exception) { debugMsg = "Error: ${e.message}"; updateText() }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // KALAU GA ADA IZIN, MATIIN DIRI, JANGAN MUNCULIN PANEL NO!
-        if (intent?.action != ACTION_START_PROJECTION) { stopSelf(); return START_NOT_STICKY }
+        if (intent?.action != ACTION_START_PROJECTION) { debugMsg = "Intent action salah: ${intent?.action}"; updateText(); return START_NOT_STICKY }
         val code = intent.getIntExtra(EXTRA_RESULT_CODE, -1)
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java) else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_RESULT_DATA)
-        if (code != -1 && data != null) {
+        if (code == -1) { debugMsg = "CODE -1, izin ditolak"; updateText(); return START_NOT_STICKY }
+        if (data == null) { debugMsg = "DATA NULL, izin ga kebawa"; updateText(); return START_NOT_STICKY }
+        try {
             try { virtualDisplay?.release() } catch (e: Exception) {}
             try { imageReader?.close() } catch (e: Exception) {}
             try { mediaProjection?.stop() } catch (e: Exception) {}
@@ -134,10 +137,9 @@ class OverlayService : Service() {
             val m = DisplayMetrics(); wm.defaultDisplay.getMetrics(m)
             imageReader = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 2)
             virtualDisplay = mediaProjection?.createVirtualDisplay("eror", m.widthPixels, m.heightPixels, m.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader?.surface, null, null)
-            captureOk = true
-            showPanel()
-            handler.removeCallbacks(scanRunnable); handler.post(scanRunnable)
-        } else { stopSelf() }
+            captureOk = true; debugMsg = "VirtualDisplay OK ${m.widthPixels}x${m.heightPixels}"
+            updateText()
+        } catch (e: Exception) { debugMsg = "Gagal bikin VD: ${e.message}"; updateText() }
         return START_NOT_STICKY
     }
     override fun onDestroy() { super.onDestroy(); handler.removeCallbacks(scanRunnable); try { view?.let { wm.removeView(it) } } catch (e: Exception) {}; view = null; virtualDisplay?.release(); imageReader?.close(); mediaProjection?.stop(); isOn = false; captureOk = false }
