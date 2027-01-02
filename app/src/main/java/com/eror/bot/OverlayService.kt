@@ -49,6 +49,9 @@ class OverlayService : Service() {
     private var debugMsg = "Belum ada izin"
     @Volatile private var latestBmp: Bitmap? = null
     private val scanRunnable = object : Runnable { override fun run() { checkPuzzle(); handler.postDelayed(this, 800) } }
+    private var miniView: TextView? = null
+    private var panelParams: WindowManager.LayoutParams? = null
+    private var miniParams: WindowManager.LayoutParams? = null
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onCreate() { super.onCreate(); wm = getSystemService(WINDOW_SERVICE) as WindowManager; startFg(); showPanel(); handler.post(scanRunnable) }
     private fun startFg() {
@@ -60,6 +63,7 @@ class OverlayService : Service() {
         if (view != null) return
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#DD000000")); setPadding(16, 12, 16, 12) }
         tvInfo = TextView(this).apply { text = "EROR SIAP"; setTextColor(Color.WHITE); textSize = 12f }
+        val btnX = Button(this).apply { text = "X - KECILIN"; textSize = 10f; setOnClickListener { minimizePanel() } }
         fun cBtn(n: String) = Button(this@OverlayService).apply { text = n; textSize = 10f; setOnClickListener { selectedColor = n; colorIdx = colors.indexOf(n).coerceAtLeast(0); updateText() } }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(cBtn("UNGU")); addView(cBtn("PINK")); addView(cBtn("MERAH")); addView(cBtn("HIJAU")) }
         val btnBom = Button(this@OverlayService).apply { text = "BOM"; textSize = 10f; setOnClickListener { selectedColor = "BOM"; updateText() } }
@@ -70,93 +74,34 @@ class OverlayService : Service() {
         val rowSpeed = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(btnSpeedMin); addView(btnSpeedPlus); addView(btnSpeedMax) }
         val btnOn = Button(this@OverlayService).apply { text = "ON"; setOnClickListener { isOn = !isOn; text = if (isOn) "OFF" else "ON"; updateText() } }
         val btnStop = Button(this@OverlayService).apply { text = "STOP"; setOnClickListener { stopSelf() } }
-        root.addView(tvInfo); root.addView(row); root.addView(row2); root.addView(rowSpeed); root.addView(btnOn); root.addView(btnStop)
+        root.addView(btnX); root.addView(tvInfo); root.addView(row); root.addView(row2); root.addView(rowSpeed); root.addView(btnOn); root.addView(btnStop)
         val p = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = 20; y = 120 }
+        panelParams = p
         view = root; wm.addView(root, p); updateText()
+        makeMiniButton()
     }
-    private fun updateText() { tvInfo?.text = "Warna: $selectedColor • Speed: $speed\nCapture: ${if (captureOk) "OK" else "NO"}\nPuzzle: ${if (puzzleFound) "YA" else "TIDAK"} • ${if (isOn) "BOT JALAN" else "BOT OFF"}\nDebug: $debugMsg" }
-    private fun colorOf(c: Int): String {
-        val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
-        if (r < 40 && g < 40 && b < 40) return "?"
-        if (r > 180 && g > 140 && b < 130) return "KUNING"
-        if (r > 180 && g < 160 && b < 140 && r > g + 40) return "MERAH"
-        if (g > 140 && r < 160 && g > r + 20 && g > b) return "HIJAU"
-        if (b > 150 && r < 170 && b > r + 20 && b > g) return "BIRU"
-        if (r > 150 && b > 140 && r > g && b > g) return "UNGU"
-        if (r > 180 && g > 110 && b > 130 && r > g) return "PINK"
-        return "?"
-    }
-    private fun checkPuzzle() {
-        val bmp = latestBmp
-        if (bmp == null || bmp.isRecycled) { updateText(); return }
-        try {
-            captureOk = true
-            val W = bmp.width; val H = bmp.height
-            val cols = 6; val rows = 7
-            val left = (W * 0.05).toInt(); val right = (W * 0.95).toInt(); val top = (H * 0.58).toInt(); val bottom = (H * 0.94).toInt()
-            val cw = (right - left) / cols; val ch = (bottom - top) / rows
-            val grid = Array(rows) { Array(cols) { "?" } }
-            var colorful = 0
-            for (y in 0 until rows) for (x in 0 until cols) {
-                val px = left + x * cw + cw / 2; val py = top + y * ch + (ch * 0.10).toInt()
-                val col = colorOf(bmp.getPixel(px, py)); grid[y][x] = col; if (col != "?") colorful++
-            }
-            puzzleFound = colorful > 15
-            debugMsg = "Warna kebaca $colorful/42"
-            val delay = (1100 - speed * 10).coerceAtLeast(100).toLong()
-            if (isOn && puzzleFound && System.currentTimeMillis() - lastSwipe > delay) {
-                for (y in 0 until rows) for (x in 0 until cols - 2) {
-                    val a = grid[y][x]; val b = grid[y][x+1]; val c = grid[y][x+2]
-                    if (a != "?" && a == b && c != "?" && c != a) {
-                        val sx = left + (x+2)*cw + cw/2f; val sy = top + y*ch + ch/2f
-                        ErorAccessibilityService.instance?.doSwipe(sx, sy, sx - cw, sy); lastSwipe = System.currentTimeMillis(); updateText(); return
-                    }
-                    if (a != "?" && a == c && b != "?" && b != a) {
-                        val sx = left + (x+1)*cw + cw/2f; val sy = top + y*ch + ch/2f
-                        ErorAccessibilityService.instance?.doSwipe(sx, sy, sx + cw, sy); lastSwipe = System.currentTimeMillis(); updateText(); return
-                    }
+    private fun makeMiniButton() {
+        if (miniView != null) return
+        val mini = TextView(this).apply {
+            text = "E"
+            setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER
+            val bg = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(Color.RED) }
+            background = bg
+            setPadding(30, 30, 30, 30)
+        }
+        var sx = 0; var sy = 0; var tx = 0f; var ty = 0f; var moved = false
+        mini.setOnTouchListener { _, ev ->
+            when (ev.action) {
+                android.view.MotionEvent.ACTION_DOWN -> { sx = miniParams?.x ?: 0; sy = miniParams?.y ?: 0; tx = ev.rawX; ty = ev.rawY; moved = false; true }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (kotlin.math.abs(ev.rawX - tx) > 10 || kotlin.math.abs(ev.rawY - ty) > 10) moved = true
+                    miniParams?.x = sx + (ev.rawX - tx).toInt(); miniParams?.y = sy + (ev.rawY - ty).toInt()
+                    try { wm.updateViewLayout(mini, miniParams) } catch (e: Exception) {}
+                    true
                 }
-                for (y in 0 until rows - 2) for (x in 0 until cols) {
-                    val a = grid[y][x]; val b = grid[y+1][x]; val c = grid[y+2][x]
-                    if (a != "?" && a == b && c != "?" && c != a) {
-                        val sx = left + x*cw + cw/2f; val sy = top + (y+2)*ch + ch/2f
-                        ErorAccessibilityService.instance?.doSwipe(sx, sy, sx, sy - ch); lastSwipe = System.currentTimeMillis(); updateText(); return
-                    }
-                }
-                colorIdx = (colorIdx + 1) % colors.size; selectedColor = colors[colorIdx]
+                android.view.MotionEvent.ACTION_UP -> { if (!moved) maximizePanel(); true }
+                else -> false
             }
-            updateText()
-        } catch (e: Exception) { debugMsg = "Error: ${e.message}"; updateText() }
-    }
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action != ACTION_START_PROJECTION) { debugMsg = "Intent action salah: ${intent?.action}"; updateText(); return START_NOT_STICKY }
-        val code = intent.getIntExtra(EXTRA_RESULT_CODE, -1)
-        val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java) else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_RESULT_DATA)
-        if (code != -1) { debugMsg = "CODE $code, izin ditolak"; updateText(); return START_NOT_STICKY }
-        if (data == null) { debugMsg = "DATA NULL, izin ga kebawa"; updateText(); return START_NOT_STICKY }
-        try {
-            try { virtualDisplay?.release() } catch (e: Exception) {}
-            try { imageReader?.close() } catch (e: Exception) {}
-            try { mediaProjection?.stop() } catch (e: Exception) {}
-            val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjection = mgr.getMediaProjection(code, data)
-            mediaProjection?.registerCallback(object : MediaProjection.Callback() {}, handler)
-            val m = DisplayMetrics(); wm.defaultDisplay.getMetrics(m)
-            imageReader = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 5)
-            val bgThread = HandlerThread("cap").apply { start() }
-            imageReader?.setOnImageAvailableListener({ reader ->
-                try {
-                    val img = reader.acquireNextImage() ?: return@setOnImageAvailableListener
-                    val buf = img.planes[0].buffer
-                    val b = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888); b.copyPixelsFromBuffer(buf); img.close()
-                    latestBmp = b
-                } catch (e: Exception) {}
-            }, Handler(bgThread.looper))
-            virtualDisplay = mediaProjection?.createVirtualDisplay("eror", m.widthPixels, m.heightPixels, m.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR or DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC, imageReader?.surface, null, null)
-            captureOk = false; debugMsg = "VD OK, nunggu gambar..."
-            updateText()
-        } catch (e: Exception) { debugMsg = "Gagal bikin VD: ${e.message}"; updateText() }
-        return START_NOT_STICKY
-    }
-    override fun onDestroy() { super.onDestroy(); handler.removeCallbacks(scanRunnable); try { view?.let { wm.removeView(it) } } catch (e: Exception) {}; view = null; virtualDisplay?.release(); imageReader?.close(); mediaProjection?.stop(); isOn = false; captureOk = false }
-}
+        }
+        miniView = mini
+        miniParams = WindowManager.LayoutParams(120, 120
