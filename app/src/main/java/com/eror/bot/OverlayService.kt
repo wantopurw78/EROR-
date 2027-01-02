@@ -1,6 +1,5 @@
 package com.eror.bot
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -24,7 +23,6 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
-import kotlin.math.abs
 
 class OverlayService : Service() {
     companion object {
@@ -58,11 +56,12 @@ class OverlayService : Service() {
         if (view != null) return
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#DD000000")); setPadding(16, 12, 16, 12) }
         tvInfo = TextView(this).apply { text = "EROR SIAP"; setTextColor(Color.WHITE); textSize = 13f }
-        fun cBtn(n: String) = Button(this).apply { text = n; textSize = 10f; setOnClickListener { selectedColor = n; colorIdx = colors.indexOf(n).coerceAtLeast(0); updateText() } }
+        fun cBtn(n: String) = Button(this@OverlayService).apply { text = n; textSize = 10f; setOnClickListener { selectedColor = n; colorIdx = colors.indexOf(n).coerceAtLeast(0); updateText() } }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(cBtn("UNGU")); addView(cBtn("PINK")); addView(cBtn("MERAH")); addView(cBtn("HIJAU")) }
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(cBtn("BIRU")); addView(cBtn("KUNING")); addView(Button(this).apply { text = "BOM"; textSize = 10f; setOnClickListener { selectedColor = "BOM"; updateText() } }) }
-        val btnOn = Button(this).apply { text = "ON"; setOnClickListener { isOn = !isOn; text = if (isOn) "OFF" else "ON"; updateText() } }
-        val btnStop = Button(this).apply { text = "STOP"; setOnClickListener { stopSelf() } }
+        val btnBom = Button(this@OverlayService).apply { text = "BOM"; textSize = 10f; setOnClickListener { selectedColor = "BOM"; updateText() } }
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(cBtn("BIRU")); addView(cBtn("KUNING")); addView(btnBom) }
+        val btnOn = Button(this@OverlayService).apply { text = "ON"; setOnClickListener { isOn = !isOn; text = if (isOn) "OFF" else "ON"; updateText() } }
+        val btnStop = Button(this@OverlayService).apply { text = "STOP"; setOnClickListener { stopSelf() } }
         root.addView(tvInfo); root.addView(row); root.addView(row2); root.addView(btnOn); root.addView(btnStop)
         val p = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = 20; y = 120 }
         view = root; wm.addView(root, p); updateText()
@@ -86,7 +85,6 @@ class OverlayService : Service() {
             val bmp = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888); bmp.copyPixelsFromBuffer(buf); img.close()
             captureOk = true
             val W = bmp.width; val H = bmp.height
-            // Papan puzzle: dari video Ucuy, di tengah bawah
             val cols = 6; val rows = 7
             val left = (W * 0.08).toInt(); val right = (W * 0.92).toInt(); val top = (H * 0.42).toInt(); val bottom = (H * 0.88).toInt()
             val cw = (right - left) / cols; val ch = (bottom - top) / rows
@@ -97,13 +95,10 @@ class OverlayService : Service() {
                 val col = colorOf(bmp.getPixel(px, py)); grid[y][x] = col; if (col != "?") colorful++
             }
             puzzleFound = colorful > 20
-            // Kalau ON + ketemu papan, cari 2 sama + 1 beda yang bisa di-swipe jadi 3
             if (isOn && puzzleFound && System.currentTimeMillis() - lastSwipe > 900) {
-                // Cari horizontal: A A B -> swipe B ke A, atau A B A
                 for (y in 0 until rows) for (x in 0 until cols - 2) {
                     val a = grid[y][x]; val b = grid[y][x+1]; val c = grid[y][x+2]
                     if (a != "?" && a == b && c != "?" && c != a) {
-                        // Coba swipe c ke kiri kalau di bawah/atas ada a
                         val sx = left + (x+2)*cw + cw/2f; val sy = top + y*ch + ch/2f
                         ErorAccessibilityService.instance?.doSwipe(sx, sy, sx - cw, sy); lastSwipe = System.currentTimeMillis(); updateText(); return
                     }
@@ -112,7 +107,6 @@ class OverlayService : Service() {
                         ErorAccessibilityService.instance?.doSwipe(sx, sy, sx + cw, sy); lastSwipe = System.currentTimeMillis(); updateText(); return
                     }
                 }
-                // Cari vertikal
                 for (y in 0 until rows - 2) for (x in 0 until cols) {
                     val a = grid[y][x]; val b = grid[y+1][x]; val c = grid[y+2][x]
                     if (a != "?" && a == b && c != "?" && c != a) {
@@ -120,7 +114,6 @@ class OverlayService : Service() {
                         ErorAccessibilityService.instance?.doSwipe(sx, sy, sx, sy - ch); lastSwipe = System.currentTimeMillis(); updateText(); return
                     }
                 }
-                // Kalau ga ketemu pola, auto ganti warna kayak Ucuy (UNGU->PINK->...)
                 colorIdx = (colorIdx + 1) % colors.size; selectedColor = colors[colorIdx]
             }
             updateText()
