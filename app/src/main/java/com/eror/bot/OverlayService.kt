@@ -4,7 +4,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
-import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -25,6 +24,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import kotlin.math.abs
 
 class OverlayService : Service() {
     companion object {
@@ -33,6 +33,8 @@ class OverlayService : Service() {
         const val EXTRA_RESULT_DATA = "DATA"
         var isOn = false
         var selectedColor = "UNGU"
+        val colors = listOf("UNGU","PINK","MERAH","HIJAU","BIRU","KUNING")
+        var colorIdx = 0
     }
     private lateinit var wm: WindowManager
     private var view: LinearLayout? = null
@@ -43,61 +45,84 @@ class OverlayService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var captureOk = false
     private var puzzleFound = false
-
-    private val scanRunnable = object : Runnable {
-        override fun run() {
-            checkPuzzle()
-            handler.postDelayed(this, 1000)
-        }
-    }
-
+    private var lastSwipe = 0L
+    private val scanRunnable = object : Runnable { override fun run() { checkPuzzle(); handler.postDelayed(this, 800) } }
     override fun onBind(intent: Intent?): IBinder? = null
-    override fun onCreate() {
-        super.onCreate()
-        wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        startFg()
-        showPanel()
-        handler.post(scanRunnable)
-    }
+    override fun onCreate() { super.onCreate(); wm = getSystemService(WINDOW_SERVICE) as WindowManager; startFg(); showPanel(); handler.post(scanRunnable) }
     private fun startFg() {
         val ch = "eror"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(NotificationChannel(ch, "EROR", NotificationManager.IMPORTANCE_LOW))
-        val n: Notification = NotificationCompat.Builder(this, ch).setContentTitle("EROR Jalan").setContentText("Bot aktif").setSmallIcon(android.R.drawable.ic_dialog_info).build()
-        startForeground(1, n)
+        startForeground(1, NotificationCompat.Builder(this, ch).setContentTitle("EROR Jalan").setContentText("Bot aktif").setSmallIcon(android.R.drawable.ic_dialog_info).build())
     }
     private fun showPanel() {
         if (view != null) return
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#DD000000")); setPadding(16, 12, 16, 12) }
-        tvInfo = TextView(this).apply { text = "Warna: UNGU\nCapture: NO\nPuzzle: TIDAK"; setTextColor(Color.WHITE); textSize = 13f }
-        fun colorBtn(name: String): Button = Button(this).apply { text = name; textSize = 10f; setPadding(8, 4, 8, 4); setOnClickListener { selectedColor = name; updateText() } }
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(colorBtn("UNGU")); addView(colorBtn("PINK")); addView(colorBtn("MERAH")); addView(colorBtn("HIJAU")) }
+        tvInfo = TextView(this).apply { text = "EROR SIAP"; setTextColor(Color.WHITE); textSize = 13f }
+        fun cBtn(n: String) = Button(this).apply { text = n; textSize = 10f; setOnClickListener { selectedColor = n; colorIdx = colors.indexOf(n).coerceAtLeast(0); updateText() } }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(cBtn("UNGU")); addView(cBtn("PINK")); addView(cBtn("MERAH")); addView(cBtn("HIJAU")) }
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(cBtn("BIRU")); addView(cBtn("KUNING")); addView(Button(this).apply { text = "BOM"; textSize = 10f; setOnClickListener { selectedColor = "BOM"; updateText() } }) }
         val btnOn = Button(this).apply { text = "ON"; setOnClickListener { isOn = !isOn; text = if (isOn) "OFF" else "ON"; updateText() } }
         val btnStop = Button(this).apply { text = "STOP"; setOnClickListener { stopSelf() } }
-        root.addView(tvInfo); root.addView(row); root.addView(btnOn); root.addView(btnStop)
-        // INI KUNCINYA: WRAP_CONTENT, jadi kecil, ga nutupin Hago!
-        val params = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = 20; y = 120 }
-        view = root
-        wm.addView(root, params)
+        root.addView(tvInfo); root.addView(row); root.addView(row2); root.addView(btnOn); root.addView(btnStop)
+        val p = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = 20; y = 120 }
+        view = root; wm.addView(root, p); updateText()
     }
     private fun updateText() { tvInfo?.text = "Warna: $selectedColor\nCapture: ${if (captureOk) "OK" else "NO"}\nPuzzle: ${if (puzzleFound) "YA" else "TIDAK"} • ${if (isOn) "BOT JALAN" else "BOT OFF"}" }
+    private fun colorOf(c: Int): String {
+        val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
+        if (r > 150 && g < 120 && b > 150) return "UNGU"
+        if (r > 200 && g > 100 && g < 180 && b > 150) return "PINK"
+        if (r > 180 && g < 100 && b < 100) return "MERAH"
+        if (g > 150 && r < 120) return "HIJAU"
+        if (b > 180 && r < 120) return "BIRU"
+        if (r > 200 && g > 180 && b < 100) return "KUNING"
+        return "?"
+    }
     private fun checkPuzzle() {
         val r = imageReader ?: run { updateText(); return }
         try {
             val img = r.acquireLatestImage() ?: run { updateText(); return }
-            val planes = img.planes; val buf = planes[0].buffer; val rowStride = planes[0].rowStride; val pixStride = planes[0].pixelStride
-            val w = img.width; val h = img.height
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            bmp.copyPixelsFromBuffer(buf); img.close()
+            val buf = img.planes[0].buffer
+            val bmp = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888); bmp.copyPixelsFromBuffer(buf); img.close()
             captureOk = true
-            // Hitung piksel warna-warni di tengah layar (papan puzzle)
-            var colorful = 0; var total = 0
-            for (y in h/3 until h*2/3 step 8) { for (x in w/4 until w*3/4 step 8) {
-                val c = bmp.getPixel(x, y); val rr = Color.red(c); val gg = Color.green(c); val bb = Color.blue(c)
-                if (rr > 80 || gg > 80 || bb > 80) { if (kotlin.math.abs(rr-gg) > 30 || kotlin.math.abs(gg-bb) > 30) colorful++ }
-                total++
-            }}
-            puzzleFound = colorful > total * 0.15
-            if (isOn && puzzleFound) { ErorAccessibilityService.instance?.doClickCenter() }
+            val W = bmp.width; val H = bmp.height
+            // Papan puzzle: dari video Ucuy, di tengah bawah
+            val cols = 6; val rows = 7
+            val left = (W * 0.08).toInt(); val right = (W * 0.92).toInt(); val top = (H * 0.42).toInt(); val bottom = (H * 0.88).toInt()
+            val cw = (right - left) / cols; val ch = (bottom - top) / rows
+            val grid = Array(rows) { Array(cols) { "?" } }
+            var colorful = 0
+            for (y in 0 until rows) for (x in 0 until cols) {
+                val px = left + x * cw + cw / 2; val py = top + y * ch + ch / 2
+                val col = colorOf(bmp.getPixel(px, py)); grid[y][x] = col; if (col != "?") colorful++
+            }
+            puzzleFound = colorful > 20
+            // Kalau ON + ketemu papan, cari 2 sama + 1 beda yang bisa di-swipe jadi 3
+            if (isOn && puzzleFound && System.currentTimeMillis() - lastSwipe > 900) {
+                // Cari horizontal: A A B -> swipe B ke A, atau A B A
+                for (y in 0 until rows) for (x in 0 until cols - 2) {
+                    val a = grid[y][x]; val b = grid[y][x+1]; val c = grid[y][x+2]
+                    if (a != "?" && a == b && c != "?" && c != a) {
+                        // Coba swipe c ke kiri kalau di bawah/atas ada a
+                        val sx = left + (x+2)*cw + cw/2f; val sy = top + y*ch + ch/2f
+                        ErorAccessibilityService.instance?.doSwipe(sx, sy, sx - cw, sy); lastSwipe = System.currentTimeMillis(); updateText(); return
+                    }
+                    if (a != "?" && a == c && b != "?" && b != a) {
+                        val sx = left + (x+1)*cw + cw/2f; val sy = top + y*ch + ch/2f
+                        ErorAccessibilityService.instance?.doSwipe(sx, sy, sx + cw, sy); lastSwipe = System.currentTimeMillis(); updateText(); return
+                    }
+                }
+                // Cari vertikal
+                for (y in 0 until rows - 2) for (x in 0 until cols) {
+                    val a = grid[y][x]; val b = grid[y+1][x]; val c = grid[y+2][x]
+                    if (a != "?" && a == b && c != "?" && c != a) {
+                        val sx = left + x*cw + cw/2f; val sy = top + (y+2)*ch + ch/2f
+                        ErorAccessibilityService.instance?.doSwipe(sx, sy, sx, sy - ch); lastSwipe = System.currentTimeMillis(); updateText(); return
+                    }
+                }
+                // Kalau ga ketemu pola, auto ganti warna kayak Ucuy (UNGU->PINK->...)
+                colorIdx = (colorIdx + 1) % colors.size; selectedColor = colors[colorIdx]
+            }
             updateText()
         } catch (e: Exception) { updateText() }
     }
@@ -108,9 +133,9 @@ class OverlayService : Service() {
             if (code != -1 && data != null) {
                 val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 mediaProjection = mgr.getMediaProjection(code, data)
-                val metrics = DisplayMetrics(); wm.defaultDisplay.getMetrics(metrics)
-                imageReader = ImageReader.newInstance(metrics.widthPixels, metrics.heightPixels, PixelFormat.RGBA_8888, 2)
-                virtualDisplay = mediaProjection?.createVirtualDisplay("eror", metrics.widthPixels, metrics.heightPixels, metrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader?.surface, null, null)
+                val m = DisplayMetrics(); wm.defaultDisplay.getMetrics(m)
+                imageReader = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 2)
+                virtualDisplay = mediaProjection?.createVirtualDisplay("eror", m.widthPixels, m.heightPixels, m.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader?.surface, null, null)
                 captureOk = true
             }
         }
