@@ -126,7 +126,7 @@ class OverlayService : Service() {
         if (intent?.action != ACTION_START_PROJECTION) { debugMsg = "Intent action salah: ${intent?.action}"; updateText(); return START_NOT_STICKY }
         val code = intent.getIntExtra(EXTRA_RESULT_CODE, -1)
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java) else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_RESULT_DATA)
-        if (code == -1) { debugMsg = "CODE -1, izin ditolak"; updateText(); return START_NOT_STICKY }
+        if (code != -1) { debugMsg = "CODE $code, izin ditolak"; updateText(); return START_NOT_STICKY }
         if (data == null) { debugMsg = "DATA NULL, izin ga kebawa"; updateText(); return START_NOT_STICKY }
         try {
             try { virtualDisplay?.release() } catch (e: Exception) {}
