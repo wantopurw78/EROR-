@@ -91,7 +91,8 @@ class OverlayService : Service() {
             val grid = Array(rows) { Array(cols) { "?" } }
             var colorful = 0
             for (y in 0 until rows) for (x in 0 until cols) {
-                val px = left + x * cw + cw / 2; val py = top + y * ch + ch / 2
+                // BENERIN: BACA PINGGIR KOTAK, BUKAN TENGAH! Tengahnya muka domba putih!
+                val px = left + x * cw + (cw * 0.15).toInt(); val py = top + y * ch + (ch * 0.15).toInt()
                 val col = colorOf(bmp.getPixel(px, py)); grid[y][x] = col; if (col != "?") colorful++
             }
             puzzleFound = colorful > 20
@@ -124,6 +125,9 @@ class OverlayService : Service() {
             val code = intent.getIntExtra(EXTRA_RESULT_CODE, -1)
             val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java) else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_RESULT_DATA)
             if (code != -1 && data != null) {
+                try { virtualDisplay?.release() } catch (e: Exception) {}
+                try { imageReader?.close() } catch (e: Exception) {}
+                try { mediaProjection?.stop() } catch (e: Exception) {}
                 val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 mediaProjection = mgr.getMediaProjection(code, data)
                 val m = DisplayMetrics(); wm.defaultDisplay.getMetrics(m)
@@ -132,7 +136,8 @@ class OverlayService : Service() {
                 captureOk = true
             }
         }
-        return START_STICKY
+        // BENERIN: DARI STICKY JADI NOT_STICKY, BIAR GA HIDUP SENDIRI!
+        return START_NOT_STICKY
     }
-    override fun onDestroy() { super.onDestroy(); handler.removeCallbacks(scanRunnable); try { view?.let { wm.removeView(it) } } catch (e: Exception) {}; virtualDisplay?.release(); imageReader?.close(); mediaProjection?.stop(); isOn = false }
+    override fun onDestroy() { super.onDestroy(); handler.removeCallbacks(scanRunnable); try { view?.let { wm.removeView(it) } } catch (e: Exception) {}; virtualDisplay?.release(); imageReader?.close(); mediaProjection?.stop(); isOn = false; captureOk = false }
 }
