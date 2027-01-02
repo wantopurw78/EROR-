@@ -72,30 +72,31 @@ class OverlayService : Service() {
     private fun updateText() { tvInfo?.text = "Warna: $selectedColor\nCapture: ${if (captureOk) "OK" else "NO"}\nPuzzle: ${if (puzzleFound) "YA" else "TIDAK"} • ${if (isOn) "BOT JALAN" else "BOT OFF"}\nDebug: $debugMsg" }
     private fun colorOf(c: Int): String {
         val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
-        if (r > 150 && g < 120 && b > 150) return "UNGU"
-        if (r > 200 && g > 100 && g < 180 && b > 150) return "PINK"
-        if (r > 180 && g < 100 && b < 100) return "MERAH"
-        if (g > 150 && r < 120) return "HIJAU"
-        if (b > 180 && r < 120) return "BIRU"
-        if (r > 200 && g > 180 && b < 100) return "KUNING"
+        if (r > 180 && g > 140 && b < 130) return "KUNING"
+        if (r > 180 && g < 160 && b < 140 && r > g + 40) return "MERAH"
+        if (g > 140 && r < 160 && g > r + 20 && g > b) return "HIJAU"
+        if (b > 150 && r < 170 && b > r + 20 && b > g) return "BIRU"
+        if (r > 150 && b > 140 && r > g && b > g) return "UNGU"
+        if (r > 180 && g > 110 && b > 130 && r > g) return "PINK"
         return "?"
     }
     private fun checkPuzzle() {
         val bmp = latestBmp
         if (bmp == null || bmp.isRecycled) { updateText(); return }
         try {
-            captureOk = true; debugMsg = "Dapat gambar ${bmp.width}x${bmp.height}"
+            captureOk = true
             val W = bmp.width; val H = bmp.height
             val cols = 6; val rows = 7
-            val left = (W * 0.08).toInt(); val right = (W * 0.92).toInt(); val top = (H * 0.42).toInt(); val bottom = (H * 0.88).toInt()
+            val left = (W * 0.05).toInt(); val right = (W * 0.95).toInt(); val top = (H * 0.58).toInt(); val bottom = (H * 0.94).toInt()
             val cw = (right - left) / cols; val ch = (bottom - top) / rows
             val grid = Array(rows) { Array(cols) { "?" } }
             var colorful = 0
             for (y in 0 until rows) for (x in 0 until cols) {
-                val px = left + x * cw + (cw * 0.15).toInt(); val py = top + y * ch + (ch * 0.15).toInt()
+                val px = left + x * cw + (cw * 0.08).toInt(); val py = top + y * ch + (ch * 0.08).toInt()
                 val col = colorOf(bmp.getPixel(px, py)); grid[y][x] = col; if (col != "?") colorful++
             }
-            puzzleFound = colorful > 20
+            puzzleFound = colorful > 15
+            debugMsg = "Warna kebaca $colorful/42"
             if (isOn && puzzleFound && System.currentTimeMillis() - lastSwipe > 900) {
                 for (y in 0 until rows) for (x in 0 until cols - 2) {
                     val a = grid[y][x]; val b = grid[y][x+1]; val c = grid[y][x+2]
