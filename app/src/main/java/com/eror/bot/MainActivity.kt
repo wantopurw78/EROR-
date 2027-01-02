@@ -67,6 +67,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startErorFlow() {
+        stopService(Intent(this, OverlayService::class.java))
         if (!Settings.canDrawOverlays(this)) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             Toast.makeText(this, "Aktifkan Overlay, lalu START lagi.", Toast.LENGTH_LONG).show(); return
@@ -76,8 +77,6 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply { putExtra(":settings:fragment_args_key", cn.flattenToString()) })
             Toast.makeText(this, "Aktifkan Accessibility, lalu START lagi.", Toast.LENGTH_LONG).show(); return
         }
-        val base = Intent(this, OverlayService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(base) else startService(base)
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         Toast.makeText(this, "Pilih SELURUH LAYAR.", Toast.LENGTH_LONG).show()
         mediaProjectionLauncher.launch(manager.createScreenCaptureIntent())
