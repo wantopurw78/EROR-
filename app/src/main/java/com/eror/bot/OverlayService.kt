@@ -141,7 +141,7 @@ class OverlayService : Service() {
                     val img = reader.acquireNextImage() ?: return@setOnImageAvailableListener
                     val buf = img.planes[0].buffer
                     val b = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888); b.copyPixelsFromBuffer(buf); img.close()
-                    latestBmp?.recycle(); latestBmp = b
+                    latestBmp = b
                 } catch (e: Exception) {}
             }, Handler(bgThread.looper))
             virtualDisplay = mediaProjection?.createVirtualDisplay("eror", m.widthPixels, m.heightPixels, m.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR or DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC, imageReader?.surface, null, null)
