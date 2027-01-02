@@ -75,7 +75,6 @@ class OverlayService : Service() {
                 captureBridge?.start(resultCode, resultData)
                 tvStatus.text = "EROR SIAP - Rekam OK"
             } catch (e: Exception) {
-                Log.e("EROR", "Bridge crash, tapi overlay tetep jalan: $e")
                 tvStatus.text = "Bridge ERROR: ${e.message}"
                 captureBridge = null
             }
@@ -122,9 +121,8 @@ class OverlayService : Service() {
         val tiles = bridge.scanBoard(selectedColor)
         if (tiles.size >= 2) {
             val f = tiles[0]; val s = tiles[1]
-            val i1 = Intent("com.eror.bot.TAP").apply { putExtra("x", f.centerX); putExtra("y", f.centerY) }
-            sendBroadcast(i1)
-            handler.postDelayed({ val i2 = Intent("com.eror.bot.TAP").apply { putExtra("x", s.centerX); putExtra("y", s.centerY) }; sendBroadcast(i2) }, 250)
+            sendBroadcast(Intent("com.eror.bot.TAP").apply { putExtra("x", f.centerX); putExtra("y", f.centerY) })
+            handler.postDelayed({ sendBroadcast(Intent("com.eror.bot.TAP").apply { putExtra("x", s.centerX); putExtra("y", s.centerY) }) }, 250)
         }
     }
     private fun createNotificationChannel() {
