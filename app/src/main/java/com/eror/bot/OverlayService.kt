@@ -46,7 +46,8 @@ class OverlayService : Service() {
     private var lastSwipe = 0L
     private val scanRunnable = object : Runnable { override fun run() { checkPuzzle(); handler.postDelayed(this, 800) } }
     override fun onBind(intent: Intent?): IBinder? = null
-    override fun onCreate() { super.onCreate(); wm = getSystemService(WINDOW_SERVICE) as WindowManager; startFg(); showPanel(); handler.post(scanRunnable) }
+    // BENERIN: onCreate GA USAH MUNCULIN PANEL DULU! Nunggu izin dulu!
+    override fun onCreate() { super.onCreate(); wm = getSystemService(WINDOW_SERVICE) as WindowManager; startFg() }
     private fun startFg() {
         val ch = "eror"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(NotificationChannel(ch, "EROR", NotificationManager.IMPORTANCE_LOW))
@@ -91,7 +92,6 @@ class OverlayService : Service() {
             val grid = Array(rows) { Array(cols) { "?" } }
             var colorful = 0
             for (y in 0 until rows) for (x in 0 until cols) {
-                // BENERIN: BACA PINGGIR KOTAK, BUKAN TENGAH! Tengahnya muka domba putih!
                 val px = left + x * cw + (cw * 0.15).toInt(); val py = top + y * ch + (ch * 0.15).toInt()
                 val col = colorOf(bmp.getPixel(px, py)); grid[y][x] = col; if (col != "?") colorful++
             }
@@ -121,23 +121,24 @@ class OverlayService : Service() {
         } catch (e: Exception) { updateText() }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_START_PROJECTION) {
-            val code = intent.getIntExtra(EXTRA_RESULT_CODE, -1)
-            val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java) else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_RESULT_DATA)
-            if (code != -1 && data != null) {
-                try { virtualDisplay?.release() } catch (e: Exception) {}
-                try { imageReader?.close() } catch (e: Exception) {}
-                try { mediaProjection?.stop() } catch (e: Exception) {}
-                val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                mediaProjection = mgr.getMediaProjection(code, data)
-                val m = DisplayMetrics(); wm.defaultDisplay.getMetrics(m)
-                imageReader = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 2)
-                virtualDisplay = mediaProjection?.createVirtualDisplay("eror", m.widthPixels, m.heightPixels, m.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader?.surface, null, null)
-                captureOk = true
-            }
-        }
-        // BENERIN: DARI STICKY JADI NOT_STICKY, BIAR GA HIDUP SENDIRI!
+        // KALAU GA ADA IZIN, MATIIN DIRI, JANGAN MUNCULIN PANEL NO!
+        if (intent?.action != ACTION_START_PROJECTION) { stopSelf(); return START_NOT_STICKY }
+        val code = intent.getIntExtra(EXTRA_RESULT_CODE, -1)
+        val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java) else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        if (code != -1 && data != null) {
+            try { virtualDisplay?.release() } catch (e: Exception) {}
+            try { imageReader?.close() } catch (e: Exception) {}
+            try { mediaProjection?.stop() } catch (e: Exception) {}
+            val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            mediaProjection = mgr.getMediaProjection(code, data)
+            val m = DisplayMetrics(); wm.defaultDisplay.getMetrics(m)
+            imageReader = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 2)
+            virtualDisplay = mediaProjection?.createVirtualDisplay("eror", m.widthPixels, m.heightPixels, m.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader?.surface, null, null)
+            captureOk = true
+            showPanel()
+            handler.removeCallbacks(scanRunnable); handler.post(scanRunnable)
+        } else { stopSelf() }
         return START_NOT_STICKY
     }
-    override fun onDestroy() { super.onDestroy(); handler.removeCallbacks(scanRunnable); try { view?.let { wm.removeView(it) } } catch (e: Exception) {}; virtualDisplay?.release(); imageReader?.close(); mediaProjection?.stop(); isOn = false; captureOk = false }
+    override fun onDestroy() { super.onDestroy(); handler.removeCallbacks(scanRunnable); try { view?.let { wm.removeView(it) } } catch (e: Exception) {}; view = null; virtualDisplay?.release(); imageReader?.close(); mediaProjection?.stop(); isOn = false; captureOk = false }
 }
