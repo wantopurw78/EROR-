@@ -34,6 +34,7 @@ class OverlayService : Service() {
         var selectedColor = "UNGU"
         val colors = listOf("UNGU","PINK","MERAH","HIJAU","BIRU","KUNING")
         var colorIdx = 0
+        var speed = 50
     }
     private lateinit var wm: WindowManager
     private var view: LinearLayout? = null
@@ -63,15 +64,20 @@ class OverlayService : Service() {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(cBtn("UNGU")); addView(cBtn("PINK")); addView(cBtn("MERAH")); addView(cBtn("HIJAU")) }
         val btnBom = Button(this@OverlayService).apply { text = "BOM"; textSize = 10f; setOnClickListener { selectedColor = "BOM"; updateText() } }
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(cBtn("BIRU")); addView(cBtn("KUNING")); addView(btnBom) }
+        val btnSpeedMin = Button(this@OverlayService).apply { text = "SPEED -"; textSize = 10f; setOnClickListener { speed = (speed - 10).coerceAtLeast(1); updateText() } }
+        val btnSpeedPlus = Button(this@OverlayService).apply { text = "SPEED +"; textSize = 10f; setOnClickListener { speed = (speed + 10).coerceAtMost(100); updateText() } }
+        val btnSpeedMax = Button(this@OverlayService).apply { text = "SPEED 100"; textSize = 10f; setOnClickListener { speed = 100; updateText() } }
+        val rowSpeed = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(btnSpeedMin); addView(btnSpeedPlus); addView(btnSpeedMax) }
         val btnOn = Button(this@OverlayService).apply { text = "ON"; setOnClickListener { isOn = !isOn; text = if (isOn) "OFF" else "ON"; updateText() } }
         val btnStop = Button(this@OverlayService).apply { text = "STOP"; setOnClickListener { stopSelf() } }
-        root.addView(tvInfo); root.addView(row); root.addView(row2); root.addView(btnOn); root.addView(btnStop)
+        root.addView(tvInfo); root.addView(row); root.addView(row2); root.addView(rowSpeed); root.addView(btnOn); root.addView(btnStop)
         val p = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = 20; y = 120 }
         view = root; wm.addView(root, p); updateText()
     }
-    private fun updateText() { tvInfo?.text = "Warna: $selectedColor\nCapture: ${if (captureOk) "OK" else "NO"}\nPuzzle: ${if (puzzleFound) "YA" else "TIDAK"} • ${if (isOn) "BOT JALAN" else "BOT OFF"}\nDebug: $debugMsg" }
+    private fun updateText() { tvInfo?.text = "Warna: $selectedColor • Speed: $speed\nCapture: ${if (captureOk) "OK" else "NO"}\nPuzzle: ${if (puzzleFound) "YA" else "TIDAK"} • ${if (isOn) "BOT JALAN" else "BOT OFF"}\nDebug: $debugMsg" }
     private fun colorOf(c: Int): String {
         val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
+        if (r < 40 && g < 40 && b < 40) return "?"
         if (r > 180 && g > 140 && b < 130) return "KUNING"
         if (r > 180 && g < 160 && b < 140 && r > g + 40) return "MERAH"
         if (g > 140 && r < 160 && g > r + 20 && g > b) return "HIJAU"
@@ -92,12 +98,13 @@ class OverlayService : Service() {
             val grid = Array(rows) { Array(cols) { "?" } }
             var colorful = 0
             for (y in 0 until rows) for (x in 0 until cols) {
-                val px = left + x * cw + (cw * 0.08).toInt(); val py = top + y * ch + (ch * 0.08).toInt()
+                val px = left + x * cw + cw / 2; val py = top + y * ch + (ch * 0.10).toInt()
                 val col = colorOf(bmp.getPixel(px, py)); grid[y][x] = col; if (col != "?") colorful++
             }
             puzzleFound = colorful > 15
             debugMsg = "Warna kebaca $colorful/42"
-            if (isOn && puzzleFound && System.currentTimeMillis() - lastSwipe > 900) {
+            val delay = (1100 - speed * 10).coerceAtLeast(100).toLong()
+            if (isOn && puzzleFound && System.currentTimeMillis() - lastSwipe > delay) {
                 for (y in 0 until rows) for (x in 0 until cols - 2) {
                     val a = grid[y][x]; val b = grid[y][x+1]; val c = grid[y][x+2]
                     if (a != "?" && a == b && c != "?" && c != a) {
