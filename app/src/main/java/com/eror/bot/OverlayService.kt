@@ -14,6 +14,7 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.util.DisplayMetrics
@@ -45,6 +46,7 @@ class OverlayService : Service() {
     private var puzzleFound = false
     private var lastSwipe = 0L
     private var debugMsg = "Belum ada izin"
+    @Volatile private var latestBmp: Bitmap? = null
     private val scanRunnable = object : Runnable { override fun run() { checkPuzzle(); handler.postDelayed(this, 800) } }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onCreate() { super.onCreate(); wm = getSystemService(WINDOW_SERVICE) as WindowManager; startFg(); showPanel(); handler.post(scanRunnable) }
@@ -79,13 +81,9 @@ class OverlayService : Service() {
         return "?"
     }
     private fun checkPuzzle() {
-        val r = imageReader
-        if (r == null) { updateText(); return }
+        val bmp = latestBmp
+        if (bmp == null || bmp.isRecycled) { updateText(); return }
         try {
-            val img = r.acquireLatestImage()
-            if (img == null) { debugMsg = "ImageReader ada, tapi gambar NULL"; updateText(); return }
-            val buf = img.planes[0].buffer
-            val bmp = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888); bmp.copyPixelsFromBuffer(buf); img.close()
             captureOk = true; debugMsg = "Dapat gambar ${bmp.width}x${bmp.height}"
             val W = bmp.width; val H = bmp.height
             val cols = 6; val rows = 7
@@ -135,9 +133,18 @@ class OverlayService : Service() {
             val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjection = mgr.getMediaProjection(code, data)
             val m = DisplayMetrics(); wm.defaultDisplay.getMetrics(m)
-            imageReader = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 2)
-            virtualDisplay = mediaProjection?.createVirtualDisplay("eror", m.widthPixels, m.heightPixels, m.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader?.surface, null, null)
-            captureOk = true; debugMsg = "VirtualDisplay OK ${m.widthPixels}x${m.heightPixels}"
+            imageReader = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 5)
+            val bgThread = HandlerThread("cap").apply { start() }
+            imageReader?.setOnImageAvailableListener({ reader ->
+                try {
+                    val img = reader.acquireNextImage() ?: return@setOnImageAvailableListener
+                    val buf = img.planes[0].buffer
+                    val b = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888); b.copyPixelsFromBuffer(buf); img.close()
+                    latestBmp?.recycle(); latestBmp = b
+                } catch (e: Exception) {}
+            }, Handler(bgThread.looper))
+            virtualDisplay = mediaProjection?.createVirtualDisplay("eror", m.widthPixels, m.heightPixels, m.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR or DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC, imageReader?.surface, null, null)
+            captureOk = false; debugMsg = "VD OK, nunggu gambar..."
             updateText()
         } catch (e: Exception) { debugMsg = "Gagal bikin VD: ${e.message}"; updateText() }
         return START_NOT_STICKY
