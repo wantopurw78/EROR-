@@ -132,6 +132,7 @@ class OverlayService : Service() {
             try { mediaProjection?.stop() } catch (e: Exception) {}
             val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjection = mgr.getMediaProjection(code, data)
+            mediaProjection?.registerCallback(object : MediaProjection.Callback() {}, handler)
             val m = DisplayMetrics(); wm.defaultDisplay.getMetrics(m)
             imageReader = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 5)
             val bgThread = HandlerThread("cap").apply { start() }
